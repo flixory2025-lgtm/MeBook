@@ -14871,6 +14871,17 @@ ${buildShareUrl(post.id)}`;
     const url = buildExternalUrl(post);
     const title = `${post.authorName || "MeBook"} on MeBook`;
     const isCancel = (e) => !!e && (e.name === "AbortError" || /cancel|abort/i.test(String(e.message || e)));
+    /* 1) MeBook Android bridge: phone er system share popup (MeBookNative.share(text)) */
+    try {
+      const NB = window.MeBookNative;
+      if (NB) {
+        if (typeof NB.share === "function") { NB.share(url); return; }
+        if (typeof NB.shareText === "function") { NB.shareText(url); return; }
+        if (typeof NB.shareLink === "function") { NB.shareLink(url); return; }
+      }
+    } catch (e) {
+    }
+    /* 2) Capacitor Share plugin (@capacitor/share) */
     try {
       const C = window.Capacitor;
       const SP = C && ((C.Plugins && C.Plugins.Share) || (C.registerPlugin && C.registerPlugin("Share")));
@@ -14881,6 +14892,7 @@ ${buildShareUrl(post.id)}`;
     } catch (e) {
       if (isCancel(e)) return;
     }
+    /* 3) Browser Web Share */
     try {
       if (typeof navigator !== "undefined" && navigator.share) {
         await navigator.share({ title, url });
@@ -14889,23 +14901,55 @@ ${buildShareUrl(post.id)}`;
     } catch (e) {
       if (isCancel(e)) return;
     }
+    /* 4) App WebView without a share bridge: pick-an-app sheet (opens the app directly with the link) */
     try {
-      if (/Android/i.test(navigator.userAgent || "")) {
-        let left = false;
-        const mark = () => {
-          left = true;
+      if (window.__mbNative || /Android/i.test(navigator.userAgent || "")) {
+        const old = document.getElementById("mb-share-more");
+        if (old) old.remove();
+        const dark = !!document.querySelector(".mebook-root.dark-mode");
+        const eu = encodeURIComponent(url);
+        const et = encodeURIComponent(title + "\n" + url);
+        const apps = [
+          { n: "WhatsApp", c: "#25D366", g: "W", h: "whatsapp://send?text=" + et },
+          { n: "Messenger", c: "#0084FF", g: "M", h: "fb-messenger://share/?link=" + eu },
+          { n: "Telegram", c: "#229ED9", g: "T", h: "tg://msg_url?url=" + eu + "&text=" + encodeURIComponent(title) },
+          { n: "SMS", c: "#34B759", g: "\u{1F4AC}", h: "sms:?body=" + et },
+          { n: "Email", c: "#F59E0B", g: "\u2709", h: "mailto:?subject=" + encodeURIComponent(title) + "&body=" + et },
+          { n: "X", c: "#111111", g: "X", h: "twitter://post?message=" + et },
+          { n: "Viber", c: "#7360F2", g: "V", h: "viber://forward?text=" + et },
+          { n: "LINE", c: "#06C755", g: "L", h: "line://msg/text/" + et },
+        ];
+        const wrap = document.createElement("div");
+        wrap.id = "mb-share-more";
+        wrap.style.cssText = "position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;";
+        const sheet = document.createElement("div");
+        sheet.style.cssText = "width:100%;max-width:520px;border-radius:18px 18px 0 0;padding:14px 14px calc(18px + env(safe-area-inset-bottom,0px));box-sizing:border-box;font-family:inherit;background:" + (dark ? "#1c1e21" : "#fff") + ";color:" + (dark ? "#e4e6eb" : "#111") + ";";
+        sheet.innerHTML = '<div style="width:40px;height:4px;border-radius:4px;background:rgba(128,128,128,.5);margin:0 auto 12px"></div><div style="font-weight:700;font-size:15px;margin-bottom:12px">Share via</div>';
+        const grid = document.createElement("div");
+        grid.style.cssText = "display:grid;grid-template-columns:repeat(4,1fr);gap:14px 6px;";
+        const close = () => wrap.remove();
+        const mk = (label, color, glyph, fn) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.style.cssText = "background:none;border:0;padding:0;color:inherit;font:inherit;display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer;";
+          b.innerHTML = '<span style="width:52px;height:52px;border-radius:50%;background:' + color + ';color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:20px">' + glyph + '</span><span style="font-size:12px">' + label + '</span>';
+          b.onclick = () => { close(); fn(); };
+          grid.appendChild(b);
         };
-        window.addEventListener("blur", mark);
-        document.addEventListener("visibilitychange", mark);
-        const a = document.createElement("a");
-        a.href = `intent:#Intent;action=android.intent.action.SEND;type=text/plain;S.android.intent.extra.SUBJECT=${encodeURIComponent(title)};S.android.intent.extra.TEXT=${encodeURIComponent(url)};end`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        await new Promise((r) => setTimeout(r, 900));
-        window.removeEventListener("blur", mark);
-        document.removeEventListener("visibilitychange", mark);
-        if (left) return;
+        apps.forEach((a) => mk(a.n, a.c, a.g, () => {
+          const l = document.createElement("a");
+          l.href = a.h;
+          l.rel = "noopener";
+          document.body.appendChild(l);
+          l.click();
+          l.remove();
+        }));
+        mk("Copy link", "#6B7280", "\u{1F517}", () => copyLink(post));
+        sheet.appendChild(grid);
+        wrap.appendChild(sheet);
+        wrap.addEventListener("click", (ev) => { if (ev.target === wrap) close(); });
+        document.body.appendChild(wrap);
+        return;
       }
     } catch (e) {
     }
