@@ -8226,7 +8226,7 @@ function MbPullRefresh({ onRefresh }) {
       return false;
     };
     const start = (e) => {
-      if (busy || e.touches.length !== 1 || scrollTop() > 0 || inOverlay(e.target)) return;
+      if (busy || e.touches.length !== 1 || scrollTop() > 2 || inOverlay(e.target)) return;
       on = true;
       pulling = false;
       dist = 0;
@@ -8263,7 +8263,7 @@ function MbPullRefresh({ onRefresh }) {
       const dy = e.touches[0].clientY - sy;
       if (!pulling) {
         if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
-        if (dy <= 0 || Math.abs(dx) > dy * 0.8 || scrollTop() > 0) {
+        if (dy <= 0 || Math.abs(dx) > dy * 0.8 || scrollTop() > 2) {
           on = false;
           return;
         }
@@ -8286,8 +8286,29 @@ function MbPullRefresh({ onRefresh }) {
     view.addEventListener("touchmove", move, { passive: false });
     view.addEventListener("touchend", up);
     view.addEventListener("touchcancel", cancel);
+    let mouseDown = false;
+    const asTouch = (e) => ({ touches: [{ clientX: e.clientX, clientY: e.clientY }], target: e.target, cancelable: e.cancelable, preventDefault: () => e.preventDefault() });
+    const mDown = (e) => {
+      if (e.button !== 0 || (e.target.closest && e.target.closest("a,button,input,textarea,select,video,[contenteditable]"))) return;
+      mouseDown = true;
+      start(asTouch(e));
+    };
+    const mMove = (e) => {
+      if (mouseDown) move(asTouch(e));
+    };
+    const mUp = () => {
+      if (!mouseDown) return;
+      mouseDown = false;
+      end(false);
+    };
+    view.addEventListener("mousedown", mDown);
+    window.addEventListener("mousemove", mMove);
+    window.addEventListener("mouseup", mUp);
     return () => {
       alive = false;
+      view.removeEventListener("mousedown", mDown);
+      window.removeEventListener("mousemove", mMove);
+      window.removeEventListener("mouseup", mUp);
       clearTimeout(timer);
       html.style.overscrollBehaviorY = prev[0];
       body.style.overscrollBehaviorY = prev[1];
@@ -14847,15 +14868,48 @@ ${buildShareUrl(post.id)}`;
     }
   };
   const nativeShare = async (post) => {
-    const url = buildShareUrl(post.id);
+    const url = buildExternalUrl(post);
+    const title = `${post.authorName || "MeBook"} on MeBook`;
+    const isCancel = (e) => !!e && (e.name === "AbortError" || /cancel|abort/i.test(String(e.message || e)));
+    try {
+      const C = window.Capacitor;
+      const SP = C && ((C.Plugins && C.Plugins.Share) || (C.registerPlugin && C.registerPlugin("Share")));
+      if (SP && SP.share) {
+        await SP.share({ title, text: title, url, dialogTitle: "Share" });
+        return;
+      }
+    } catch (e) {
+      if (isCancel(e)) return;
+    }
     try {
       if (typeof navigator !== "undefined" && navigator.share) {
-        await navigator.share({ title: `${post.authorName || "MeBook"} on MeBook`, url });
-      } else {
-        copyLink(post);
+        await navigator.share({ title, url });
+        return;
       }
-    } catch {
+    } catch (e) {
+      if (isCancel(e)) return;
     }
+    try {
+      if (/Android/i.test(navigator.userAgent || "")) {
+        let left = false;
+        const mark = () => {
+          left = true;
+        };
+        window.addEventListener("blur", mark);
+        document.addEventListener("visibilitychange", mark);
+        const a = document.createElement("a");
+        a.href = `intent:#Intent;action=android.intent.action.SEND;type=text/plain;S.android.intent.extra.SUBJECT=${encodeURIComponent(title)};S.android.intent.extra.TEXT=${encodeURIComponent(url)};end`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        await new Promise((r) => setTimeout(r, 900));
+        window.removeEventListener("blur", mark);
+        document.removeEventListener("visibilitychange", mark);
+        if (left) return;
+      }
+    } catch (e) {
+    }
+    copyLink(post);
   };
   const handleDeletePost = async (postId) => {
     if (!confirm("Delete this post?")) return;
@@ -15825,6 +15879,17 @@ ${buildShareUrl(post.id)}`;
     }
   };
   const buildShareUrl = (postId) => `${location.origin}${location.pathname}#post-${postId}`;
+  const buildExternalUrl = (post) => {
+    try {
+      const yt = post && post.youtube;
+      if (yt && (yt.url || yt.videoId)) {
+        if (yt.url) return yt.url;
+        return yt.isShort === true ? `https://www.youtube.com/shorts/${yt.videoId}` : `https://www.youtube.com/watch?v=${yt.videoId}`;
+      }
+    } catch (e) {
+    }
+    return buildShareUrl(post.id);
+  };
   const shareToProfile = async (post) => {
     if (!post || shareBusy) return;
     setShareBusy(true);
@@ -15877,26 +15942,26 @@ ${buildShareUrl(post.id)}`;
   };
   const shareToFacebook = (post) => {
     if (!post) return;
-    const url = encodeURIComponent(buildShareUrl(post.id));
+    const url = encodeURIComponent(buildExternalUrl(post));
     window.open(`https://www.facebook.com/sharer/sharer.php?u=${url}`, "_blank", "width=640,height=480");
     showToast("Opening Facebook", "Complete sharing there", "info");
   };
   const shareToWhatsApp = (post) => {
     if (!post) return;
-    const url = encodeURIComponent(buildShareUrl(post.id));
+    const url = encodeURIComponent(buildExternalUrl(post));
     const text = encodeURIComponent(`${post.authorName} on MeBook: ${post.movie || "Movie"}`);
     window.open(`https://wa.me/?text=${text}%20${url}`, "_blank");
     showToast("Opening WhatsApp", "Complete sharing there", "info");
   };
   const shareToTelegram = (post) => {
     if (!post) return;
-    const url = encodeURIComponent(buildShareUrl(post.id));
+    const url = encodeURIComponent(buildExternalUrl(post));
     window.open(`https://t.me/share/url?url=${url}`, "_blank");
     showToast("Opening Telegram", "Complete sharing there", "info");
   };
   const copyLink = async (post) => {
     if (!post) return;
-    const url = buildShareUrl(post.id);
+    const url = buildExternalUrl(post);
     try {
       await navigator.clipboard.writeText(url);
       showToast("Link copied!", "You can now paste it anywhere", "success");
