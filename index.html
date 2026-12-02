@@ -14946,6 +14946,12 @@ ${buildShareUrl(post.id)}`;
         }));
         mk("Copy link", "#6B7280", "\u{1F517}", () => copyLink(post));
         sheet.appendChild(grid);
+        if (!window.isSecureContext) {
+          const tip = document.createElement("div");
+          tip.style.cssText = "margin-top:14px;font-size:11.5px;opacity:.65;line-height:1.4;";
+          tip.textContent = "Tip: the phone's full share list works only when this page is opened over https (a secure link) in Chrome.";
+          sheet.appendChild(tip);
+        }
         wrap.appendChild(sheet);
         wrap.addEventListener("click", (ev) => { if (ev.target === wrap) close(); });
         document.body.appendChild(wrap);
